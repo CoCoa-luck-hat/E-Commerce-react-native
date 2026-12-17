@@ -7,6 +7,7 @@ import { Radius, Spacing, Typography, WebPointerStyle } from '@/constants/theme'
 import { useAppTheme } from '@/hooks/use-theme';
 import { useAuthStore } from '@/stores/auth-store';
 import { useToastStore } from '@/stores/toast-store';
+import { isSafeExternalUrl } from '@/utils/security';
 
 interface ContactStoreSheetProps {
   visible: boolean;
@@ -14,7 +15,7 @@ interface ContactStoreSheetProps {
   contextOrderNumber?: string;
 }
 
-const SAFE_EXTERNAL_URL_RE = /^(https?:|tel:|mailto:)/i;
+const SAFE_TEL_OR_MAILTO_RE = /^(?:tel:[+0-9#*,-]{3,25}|mailto:[^\s@]+@[^\s@]+\.[^\s@]+(?:\?[^\r\n]*)?)$/i;
 
 export function ContactStoreSheet({
   visible,
@@ -28,7 +29,7 @@ export function ContactStoreSheet({
 
   const openUrlSafe = async (url: string, fallbackCopy: string) => {
     const trimmed = url.trim();
-    if (SAFE_EXTERNAL_URL_RE.test(trimmed)) {
+    if (isSafeExternalUrl(trimmed) || SAFE_TEL_OR_MAILTO_RE.test(trimmed)) {
       try {
         const canOpen = await Linking.canOpenURL(trimmed);
         if (canOpen) {

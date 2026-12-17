@@ -11,13 +11,15 @@ import {
   Text,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Badge } from '@/components/ui/Badge';
 import { EmptyState } from '@/components/ui/EmptyState';
-import { MaxContentWidth, Radius, Spacing, Typography } from '@/constants/theme';
+import { MaxContentWidth, Radius, Spacing, Typography, WebPointerStyle } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { repository } from '@/services/repositories';
 import { useAuthStore } from '@/stores/auth-store';
+import { useToastStore } from '@/stores/toast-store';
 import type { Order } from '@/types/commerce';
 import { formatThaiDate, formatTHB, getOrderStatusMeta } from '@/utils/format';
 
@@ -34,7 +36,9 @@ const TABS: { key: TabKey; label: string }[] = [
 
 export default function OrdersListScreen() {
   const colors = useTheme();
+  const insets = useSafeAreaInsets();
   const user = useAuthStore((s) => s.user);
+  const showToast = useToastStore((s) => s.show);
   const params = useLocalSearchParams<{ status?: TabKey }>();
 
   const [tab, setTab] = useState<TabKey>(params.status ?? 'all');
@@ -43,7 +47,7 @@ export default function OrdersListScreen() {
   const [refreshing, setRefreshing] = useState(false);
 
   const loadOrders = useCallback(
-    async (isRefresh = false) => {
+    async (isRefresh = false, isActive?: () => boolean) => {
       if (!user) {
         setOrders([]);
         setLoading(false);
@@ -52,18 +56,29 @@ export default function OrdersListScreen() {
       if (isRefresh) setRefreshing(true);
       try {
         const list = await repository.getOrders(user.id);
+        if (isActive && !isActive()) return;
         setOrders(list);
+      } catch {
+        if (!isActive || isActive()) {
+          showToast('ไม่สามารถโหลดประวัติคำสั่งซื้อได้', 'warning');
+        }
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        if (!isActive || isActive()) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     },
-    [user]
+    [showToast, user]
   );
 
   useFocusEffect(
     useCallback(() => {
-      void loadOrders();
+      let active = true;
+      void loadOrders(false, () => active);
+      return () => {
+        active = false;
+      };
     }, [loadOrders])
   );
 
@@ -104,9 +119,13 @@ export default function OrdersListScreen() {
             return (
               <Pressable
                 key={t.key}
+                accessibilityRole="tab"
+                accessibilityLabel={`คำสั่งซื้อสถานะ ${t.label}`}
+                accessibilityState={{ selected: active }}
                 onPress={() => setTab(t.key)}
                 style={[
                   styles.tabChip,
+                  WebPointerStyle,
                   {
                     backgroundColor: active ? colors.accent : colors.surface,
                     borderColor: active ? colors.accent : colors.border,
@@ -132,11 +151,14 @@ export default function OrdersListScreen() {
           <FlatList
             data={filtered}
             keyExtractor={(item) => item.id}
-            contentContainerStyle={styles.listContent}
+            contentContainerStyle={[
+              styles.listContent,
+              { paddingBottom: Math.max(insets.bottom + Spacing.four, Spacing.five) },
+            ]}
             refreshControl={
               <RefreshControl
                 refreshing={refreshing}
-                onRefresh={() => loadOrders(true)}
+                onRefresh={() => void loadOrders(true)}
                 tintColor={colors.text}
               />
             }
@@ -145,9 +167,12 @@ export default function OrdersListScreen() {
               const firstItem = item.items[0];
               return (
                 <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`คำสั่งซื้อ ${item.orderNumber} สถานะ ${meta.shortLabel} ยอดสุทธิ ${formatTHB(item.totalAmount)}`}
                   onPress={() => router.push(`/orders/${item.id}`)}
                   style={[
                     styles.card,
+                    WebPointerStyle,
                     { backgroundColor: colors.surface, borderColor: colors.border },
                   ]}>
                   <View style={styles.cardTop}>

@@ -1,9 +1,11 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { Platform, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
+import { KeyboardScreen } from '@/components/ui/KeyboardScreen';
 import { MaxContentWidth, Radius, Spacing, Typography } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { repository } from '@/services/repositories';
@@ -14,6 +16,7 @@ import { isValidThaiPhone, isValidThaiPostalCode } from '@/utils/format';
 export default function AddressFormScreen() {
   const { id } = useLocalSearchParams<{ id?: string }>();
   const colors = useTheme();
+  const insets = useSafeAreaInsets();
   const user = useAuthStore((s) => s.user);
   const showToast = useToastStore((s) => s.show);
 
@@ -29,23 +32,31 @@ export default function AddressFormScreen() {
 
   useEffect(() => {
     if (!id || !user) return;
-    void repository.getAddresses(user.id).then((list) => {
-      const found = list.find((a) => a.id === id);
-      if (found) {
-        setRecipientName(found.recipientName);
-        setPhone(found.phone);
-        setAddressLine(found.addressLine);
-        setSubdistrict(found.subdistrict);
-        setDistrict(found.district);
-        setProvince(found.province);
-        setPostalCode(found.postalCode);
-        setIsDefault(found.isDefault);
-      }
-    });
+    let active = true;
+    void repository
+      .getAddresses(user.id)
+      .then((list) => {
+        if (!active) return;
+        const found = list.find((a) => a.id === id);
+        if (found) {
+          setRecipientName(found.recipientName);
+          setPhone(found.phone);
+          setAddressLine(found.addressLine);
+          setSubdistrict(found.subdistrict);
+          setDistrict(found.district);
+          setProvince(found.province);
+          setPostalCode(found.postalCode);
+          setIsDefault(found.isDefault);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
   }, [id, user]);
 
   const handleSave = async () => {
-    if (!user) return;
+    if (!user || saving) return;
     if (!recipientName.trim() || !addressLine.trim() || !subdistrict.trim() || !district.trim() || !province.trim()) {
       showToast('กรุณากรอกข้อมูลที่อยู่ให้ครบทุกช่อง', 'warning');
       return;
@@ -82,89 +93,98 @@ export default function AddressFormScreen() {
   };
 
   return (
-    <ScrollView
-      style={[styles.screen, { backgroundColor: colors.background }]}
-      contentContainerStyle={styles.scrollContent}
-      keyboardShouldPersistTaps="handled">
-      <View style={styles.innerWrap}>
-        <Input
-          label="ชื่อ-นามสกุลผู้รับ"
-          placeholder="เช่น พิมพ์ชนก วัฒนากูล"
-          value={recipientName}
-          onChangeText={setRecipientName}
-        />
-        <Input
-          label="เบอร์โทรศัพท์"
-          placeholder="เช่น 0891234567"
-          keyboardType="phone-pad"
-          value={phone}
-          onChangeText={setPhone}
-        />
-        <Input
-          label="บ้านเลขที่ / อาคาร / ซอย / ถนน"
-          placeholder="เช่น 88/14 คอนโด เดอะ พาร์ค ซอยสุขุมวิท 24"
-          multiline
-          value={addressLine}
-          onChangeText={setAddressLine}
-        />
-        <View style={styles.row}>
+    <KeyboardScreen style={[styles.screen, { backgroundColor: colors.background }]}>
+      <ScrollView
+        style={styles.screen}
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingBottom: Math.max(insets.bottom + Spacing.four, Spacing.five) },
+        ]}
+        keyboardShouldPersistTaps="handled">
+        <View style={styles.innerWrap}>
           <Input
-            containerStyle={styles.half}
-            label="แขวง / ตำบล"
-            placeholder="เช่น คลองตัน"
-            value={subdistrict}
-            onChangeText={setSubdistrict}
+            label="ชื่อ-นามสกุลผู้รับ"
+            placeholder="เช่น พิมพ์ชนก วัฒนากูล"
+            autoComplete="name"
+            value={recipientName}
+            onChangeText={setRecipientName}
           />
           <Input
-            containerStyle={styles.half}
-            label="เขต / อำเภอ"
-            placeholder="เช่น คลองเตย"
-            value={district}
-            onChangeText={setDistrict}
-          />
-        </View>
-        <View style={styles.row}>
-          <Input
-            containerStyle={styles.half}
-            label="จังหวัด"
-            placeholder="เช่น กรุงเทพมหานคร"
-            value={province}
-            onChangeText={setProvince}
+            label="เบอร์โทรศัพท์"
+            placeholder="เช่น 0891234567"
+            keyboardType="phone-pad"
+            autoComplete="tel"
+            value={phone}
+            onChangeText={setPhone}
           />
           <Input
-            containerStyle={styles.half}
-            label="รหัสไปรษณีย์"
-            placeholder="เช่น 10110"
-            keyboardType="numeric"
-            maxLength={5}
-            value={postalCode}
-            onChangeText={setPostalCode}
+            label="บ้านเลขที่ / อาคาร / ซอย / ถนน"
+            placeholder="เช่น 88/14 คอนโด เดอะ พาร์ค ซอยสุขุมวิท 24"
+            multiline
+            value={addressLine}
+            onChangeText={setAddressLine}
           />
-        </View>
+          <View style={styles.row}>
+            <Input
+              containerStyle={styles.half}
+              label="แขวง / ตำบล"
+              placeholder="เช่น คลองตัน"
+              value={subdistrict}
+              onChangeText={setSubdistrict}
+            />
+            <Input
+              containerStyle={styles.half}
+              label="เขต / อำเภอ"
+              placeholder="เช่น คลองเตย"
+              value={district}
+              onChangeText={setDistrict}
+            />
+          </View>
+          <View style={styles.row}>
+            <Input
+              containerStyle={styles.half}
+              label="จังหวัด"
+              placeholder="เช่น กรุงเทพมหานคร"
+              value={province}
+              onChangeText={setProvince}
+            />
+            <Input
+              containerStyle={styles.half}
+              label="รหัสไปรษณีย์"
+              placeholder="เช่น 10110"
+              keyboardType="numeric"
+              maxLength={5}
+              value={postalCode}
+              onChangeText={setPostalCode}
+            />
+          </View>
 
-        <View
-          style={[
-            styles.switchRow,
-            { backgroundColor: colors.surface, borderColor: colors.border },
-          ]}>
-          <Text style={[Typography.bodyBold, { color: colors.text }]}>
-            ตั้งเป็นที่อยู่จัดส่งหลัก
-          </Text>
-          <Switch
-            value={isDefault}
-            onValueChange={setIsDefault}
-            trackColor={{ false: colors.borderStrong, true: colors.accent }}
+          <View
+            style={[
+              styles.switchRow,
+              { backgroundColor: colors.surface, borderColor: colors.border },
+            ]}>
+            <Text style={[Typography.bodyBold, { color: colors.text }]}>
+              ตั้งเป็นที่อยู่จัดส่งหลัก
+            </Text>
+            <Switch
+              accessibilityLabel="ตั้งเป็นที่อยู่จัดส่งหลัก"
+              value={isDefault}
+              onValueChange={setIsDefault}
+              trackColor={{ false: colors.borderStrong, true: colors.warmAccent }}
+              thumbColor={Platform.OS === 'android' ? colors.surface : undefined}
+            />
+          </View>
+
+          <Button
+            label={id ? 'บันทึกการแก้ไขที่อยู่' : 'บันทึกที่อยู่ใหม่'}
+            loading={saving}
+            onPress={() => void handleSave()}
+            fullWidth
           />
         </View>
-
-        <Button
-          label={id ? 'บันทึกการแก้ไขที่อยู่' : 'บันทึกที่อยู่ใหม่'}
-          loading={saving}
-          onPress={handleSave}
-          fullWidth
-        />
-      </View>
-    </ScrollView>
+      </ScrollView>
+    </KeyboardScreen>
   );
 }
 

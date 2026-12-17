@@ -5,12 +5,12 @@ import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Dimensions,
   FlatList,
   Platform,
   Pressable,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
@@ -23,6 +23,7 @@ import Animated, {
   useReducedMotion,
   useSharedValue,
 } from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { SizeGuideModal } from '@/components/commerce/SizeGuideModal';
 import {
@@ -33,7 +34,7 @@ import {
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
-import { MaxContentWidth, Radius, Spacing, Typography } from '@/constants/theme';
+import { MaxContentWidth, Radius, Spacing, Typography, WebPointerStyle } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { repository } from '@/services/repositories';
 import { useAuthStore } from '@/stores/auth-store';
@@ -47,9 +48,11 @@ export default function ProductDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const colors = useTheme();
   const reduced = useReducedMotion();
+  const insets = useSafeAreaInsets();
+  const { width: windowWidth } = useWindowDimensions();
   const user = useAuthStore((s) => s.user);
   const addItem = useCartStore((s) => s.addItem);
-  const wishlistIds = useWishlistStore((s) => s.productIds);
+  const isSaved = useWishlistStore((s) => (id ? s.productIds.includes(id) : false));
   const toggleWishlist = useWishlistStore((s) => s.toggle);
   const showToast = useToastStore((s) => s.show);
 
@@ -62,8 +65,10 @@ export default function ProductDetailScreen() {
   const [sizeGuideOpen, setSizeGuideOpen] = useState(false);
   const [justAdded, setJustAdded] = useState(false);
   const addedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const galleryListRef = useRef<FlatList<string>>(null);
+  const togglingWishlistRef = useRef(false);
 
-  const galleryWidth = Math.min(Dimensions.get('window').width, MaxContentWidth);
+  const galleryWidth = Math.max(280, Math.min(windowWidth, MaxContentWidth));
   const galleryHeight = Math.min(galleryWidth * 1.15, 480);
 
   const scrollY = useSharedValue(0);
@@ -93,7 +98,7 @@ export default function ProductDetailScreen() {
     return {
       transform: [{ translateY }, { scale }],
     };
-  });
+  }, [galleryHeight, reduced]);
 
   useEffect(() => {
     return () => {
@@ -104,7 +109,10 @@ export default function ProductDetailScreen() {
   useEffect(() => {
     let active = true;
     async function load() {
-      if (!id) return;
+      if (!id) {
+        if (active) setLoading(false);
+        return;
+      }
       setLoading(true);
       try {
         const [p, r] = await Promise.all([
@@ -123,6 +131,8 @@ export default function ProductDetailScreen() {
             setSelectedSize(firstActive.size);
           }
         }
+      } catch {
+        if (active) showToast('ไม่สามารถโหลดข้อมูลสินค้าได้', 'danger');
       } finally {
         if (active) setLoading(false);
       }
@@ -131,7 +141,7 @@ export default function ProductDetailScreen() {
     return () => {
       active = false;
     };
-  }, [id]);
+  }, [id, showToast]);
 
   const activeVariants = useMemo(
     () => (product ? product.variants.filter((v) => v.isActive) : []),
@@ -167,8 +177,6 @@ export default function ProductDetailScreen() {
     );
   }, [activeVariants, selectedColor, selectedSize, sizeOptionsForColor]);
 
-  const isSaved = product ? wishlistIds.includes(product.id) : false;
-
   const handleSelectColor = (colorName: string) => {
     setSelectedColor(colorName);
     const variantsForColor = activeVariants.filter((v) => v.colorName === colorName);
@@ -179,14 +187,21 @@ export default function ProductDetailScreen() {
   };
 
   const handleToggleWishlist = async () => {
-    if (!product) return;
+    if (!product || togglingWishlistRef.current) return;
     if (!user) {
       showToast('กรุณาเข้าสู่ระบบเพื่อบันทึกรายการโปรด', 'warning');
       router.push('/auth/login');
       return;
     }
-    const saved = await toggleWishlist(user.id, product.id);
-    showToast(saved ? 'บันทึกในรายการโปรดแล้ว' : 'นำออกจากรายการโปรดแล้ว', 'default');
+    togglingWishlistRef.current = true;
+    try {
+      const saved = await toggleWishlist(user.id, product.id);
+      showToast(saved ? 'บันทึกในรายการโปรดแล้ว' : 'นำออกจากรายการโปรดแล้ว', 'default');
+    } catch {
+      showToast('ไม่สามารถอัปเดตรายการโปรดได้', 'danger');
+    } finally {
+      togglingWishlistRef.current = false;
+    }
   };
 
   const handleAddToCart = (buyNow = false) => {
@@ -211,6 +226,16 @@ export default function ProductDetailScreen() {
     if (addedTimerRef.current) clearTimeout(addedTimerRef.current);
     addedTimerRef.current = setTimeout(() => setJustAdded(false), 1400);
     showToast('เพิ่มลงตะกร้าเรียบร้อยแล้ว', 'success');
+  };
+
+  const scrollGalleryTo = (nextIdx: number) => {
+    if (!product || product.images.length <= 1) return;
+    const bounded = Math.max(0, Math.min(product.images.length - 1, nextIdx));
+    setGalleryIndex(bounded);
+    galleryListRef.current?.scrollToOffset({
+      offset: bounded * galleryWidth,
+      animated: true,
+    });
   };
 
   if (loading) {
@@ -246,6 +271,7 @@ export default function ProductDetailScreen() {
           headerRight: () => (
             <WishlistHeartButton
               saved={isSaved}
+              productName={product.name}
               onPress={() => void handleToggleWishlist()}
               size={20}
               style={styles.headerHeart}
@@ -267,33 +293,63 @@ export default function ProductDetailScreen() {
               { height: galleryHeight, backgroundColor: colors.imageCanvas },
             ]}>
             <Animated.View style={[styles.galleryParallaxInner, galleryParallaxStyle]}>
-              <FlatList
-                data={product.images}
-                keyExtractor={(uri, idx) => `${uri}-${idx}`}
-                horizontal
-                pagingEnabled
-                showsHorizontalScrollIndicator={false}
-                onScroll={(e: NativeSyntheticEvent<NativeScrollEvent>) => {
-                  const idx = Math.round(e.nativeEvent.contentOffset.x / galleryWidth);
-                  setGalleryIndex(idx);
-                }}
-                scrollEventThrottle={32}
-                renderItem={({ item }) => (
-                  <Image
-                    source={{ uri: item }}
-                    style={{ width: galleryWidth, height: galleryHeight }}
-                    contentFit="cover"
-                    transition={200}
-                  />
-                )}
-              />
+              {product.images.length > 0 ? (
+                <FlatList
+                  ref={galleryListRef}
+                  data={product.images}
+                  keyExtractor={(uri, idx) => `${uri}-${idx}`}
+                  horizontal
+                  pagingEnabled
+                  showsHorizontalScrollIndicator={false}
+                  onScroll={(e: NativeSyntheticEvent<NativeScrollEvent>) => {
+                    const idx = Math.round(e.nativeEvent.contentOffset.x / galleryWidth);
+                    setGalleryIndex(Math.max(0, Math.min(product.images.length - 1, idx)));
+                  }}
+                  scrollEventThrottle={32}
+                  renderItem={({ item }) => (
+                    <Image
+                      source={{ uri: item }}
+                      style={{ width: galleryWidth, height: galleryHeight }}
+                      contentFit="cover"
+                      transition={200}
+                    />
+                  )}
+                />
+              ) : (
+                <View style={styles.emptyImageFallback}>
+                  <Ionicons name="shirt-outline" size={48} color={colors.textMuted} />
+                </View>
+              )}
             </Animated.View>
+
             {product.images.length > 1 ? (
-              <View style={styles.galleryCounter}>
-                <Text style={[Typography.micro, { color: '#FFFFFF' }]}>
-                  {galleryIndex + 1} / {product.images.length}
-                </Text>
-              </View>
+              <>
+                {galleryIndex > 0 ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="รูปสินค้าก่อนหน้า"
+                    onPress={() => scrollGalleryTo(galleryIndex - 1)}
+                    hitSlop={8}
+                    style={[styles.galleryArrow, styles.galleryArrowLeft, WebPointerStyle]}>
+                    <Ionicons name="chevron-back" size={20} color="#FFFFFF" />
+                  </Pressable>
+                ) : null}
+                {galleryIndex < product.images.length - 1 ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="รูปสินค้าถัดไป"
+                    onPress={() => scrollGalleryTo(galleryIndex + 1)}
+                    hitSlop={8}
+                    style={[styles.galleryArrow, styles.galleryArrowRight, WebPointerStyle]}>
+                    <Ionicons name="chevron-forward" size={20} color="#FFFFFF" />
+                  </Pressable>
+                ) : null}
+                <View style={styles.galleryCounter}>
+                  <Text style={[Typography.micro, { color: '#FFFFFF' }]}>
+                    {galleryIndex + 1} / {product.images.length}
+                  </Text>
+                </View>
+              </>
             ) : null}
           </View>
 
@@ -359,6 +415,9 @@ export default function ProductDetailScreen() {
                   return (
                     <ScalePressable
                       key={c.name}
+                      accessibilityRole="button"
+                      accessibilityLabel={`เลือกสี ${c.name}`}
+                      accessibilityState={{ selected: active }}
                       onPress={() => handleSelectColor(c.name)}
                       haptic
                       hoverLift={-1.5}
@@ -395,9 +454,11 @@ export default function ProductDetailScreen() {
                   ไซส์: <Text style={{ color: colors.textSecondary }}>{selectedSize}</Text>
                 </Text>
                 <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="เปิดตารางไซส์"
                   onPress={() => setSizeGuideOpen(true)}
-                  style={styles.sizeGuideBtn}
-                  hitSlop={8}>
+                  style={[styles.sizeGuideBtn, WebPointerStyle]}
+                  hitSlop={10}>
                   <Ionicons name="resize-outline" size={15} color={colors.warmAccent} />
                   <Text style={[Typography.captionBold, { color: colors.warmAccent }]}>
                     ตารางไซส์
@@ -412,6 +473,9 @@ export default function ProductDetailScreen() {
                   return (
                     <ScalePressable
                       key={variant.id}
+                      accessibilityRole="button"
+                      accessibilityLabel={`เลือกไซส์ ${variant.size}${out ? ' สินค้าหมด' : ''}`}
+                      accessibilityState={{ selected: active, disabled: out }}
                       onPress={() => setSelectedSize(variant.size)}
                       haptic
                       hoverLift={-1.5}
@@ -561,27 +625,33 @@ export default function ProductDetailScreen() {
       <View
         style={[
           styles.bottomBar,
-          { backgroundColor: colors.surface, borderTopColor: colors.border },
+          {
+            backgroundColor: colors.surface,
+            borderTopColor: colors.border,
+            paddingBottom: Math.max(insets.bottom + Spacing.two, Spacing.four),
+          },
         ]}>
-        <Button
-          label={
-            !inStock
-              ? 'สินค้าหมด'
-              : justAdded
-                ? 'เพิ่มลงตะกร้าแล้ว ✓'
-                : 'เพิ่มลงตะกร้า'
-          }
-          variant={justAdded ? 'secondary' : 'outline'}
-          disabled={!inStock}
-          onPress={() => handleAddToCart(false)}
-          style={styles.flex}
-        />
-        <Button
-          label={inStock ? 'ซื้อเลย' : 'สินค้าหมด'}
-          disabled={!inStock}
-          onPress={() => handleAddToCart(true)}
-          style={styles.flex}
-        />
+        <View style={styles.bottomBarInner}>
+          <Button
+            label={
+              !inStock
+                ? 'สินค้าหมด'
+                : justAdded
+                  ? 'เพิ่มลงตะกร้าแล้ว ✓'
+                  : 'เพิ่มลงตะกร้า'
+            }
+            variant={justAdded ? 'secondary' : 'outline'}
+            disabled={!inStock}
+            onPress={() => handleAddToCart(false)}
+            style={styles.flex}
+          />
+          <Button
+            label={inStock ? 'ซื้อเลย' : 'สินค้าหมด'}
+            disabled={!inStock}
+            onPress={() => handleAddToCart(true)}
+            style={styles.flex}
+          />
+        </View>
       </View>
 
       <SizeGuideModal
@@ -622,6 +692,29 @@ const styles = StyleSheet.create({
   galleryParallaxInner: {
     width: '100%',
     height: '100%',
+  },
+  emptyImageFallback: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  galleryArrow: {
+    position: 'absolute',
+    top: '50%',
+    marginTop: -20,
+    width: 40,
+    height: 40,
+    borderRadius: Radius.pill,
+    backgroundColor: 'rgba(20, 20, 19, 0.56)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 10,
+  },
+  galleryArrowLeft: {
+    left: Spacing.three,
+  },
+  galleryArrowRight: {
+    right: Spacing.three,
   },
   galleryCounter: {
     position: 'absolute',
@@ -677,6 +770,7 @@ const styles = StyleSheet.create({
   sizeGuideBtn: {
     flexDirection: 'row',
     alignItems: 'center',
+    minHeight: 36,
     gap: 4,
   },
   chipWrap: {
@@ -687,6 +781,7 @@ const styles = StyleSheet.create({
   colorPill: {
     flexDirection: 'row',
     alignItems: 'center',
+    minHeight: 40,
     gap: 7,
     paddingHorizontal: 13,
     paddingVertical: 8,
@@ -701,11 +796,13 @@ const styles = StyleSheet.create({
   },
   sizeChip: {
     minWidth: 52,
+    minHeight: 40,
     paddingHorizontal: 14,
     paddingVertical: 9,
     borderRadius: Radius.md,
     borderWidth: 1,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   stockRow: {
     flexDirection: 'row',
@@ -746,12 +843,16 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   bottomBar: {
-    flexDirection: 'row',
-    gap: Spacing.twoHalf,
+    alignItems: 'center',
     paddingHorizontal: Spacing.three,
     paddingTop: Spacing.twoHalf,
-    paddingBottom: Spacing.four,
     borderTopWidth: 1,
+  },
+  bottomBarInner: {
+    width: '100%',
+    maxWidth: MaxContentWidth,
+    flexDirection: 'row',
+    gap: Spacing.twoHalf,
   },
   flex: {
     flex: 1,

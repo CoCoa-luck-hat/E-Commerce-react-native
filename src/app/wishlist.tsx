@@ -1,22 +1,39 @@
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { ActivityIndicator, FlatList, StyleSheet, View } from 'react-native';
+import {
+  ActivityIndicator,
+  FlatList,
+  StyleSheet,
+  useWindowDimensions,
+  View,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ProductCard } from '@/components/commerce/ProductCard';
 import { EmptyState } from '@/components/ui/EmptyState';
-import { MaxContentWidth, Spacing } from '@/constants/theme';
+import { getResponsiveColumns, MaxContentWidth, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { repository } from '@/services/repositories';
 import { useAuthStore } from '@/stores/auth-store';
+import { useToastStore } from '@/stores/toast-store';
 import { useWishlistStore } from '@/stores/wishlist-store';
 import type { Product } from '@/types/commerce';
 
 export default function WishlistScreen() {
   const colors = useTheme();
+  const insets = useSafeAreaInsets();
+  const { width: windowWidth } = useWindowDimensions();
   const user = useAuthStore((s) => s.user);
   const wishlistIds = useWishlistStore((s) => s.productIds);
+  const showToast = useToastStore((s) => s.show);
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
+
+  const numColumns = getResponsiveColumns(windowWidth);
+  const containerWidth = Math.min(windowWidth, MaxContentWidth);
+  const cardWidth = Math.floor(
+    (containerWidth - Spacing.three * 2 - Spacing.twoHalf * (numColumns - 1)) / numColumns
+  );
 
   useFocusEffect(
     useCallback(() => {
@@ -26,6 +43,8 @@ export default function WishlistScreen() {
         try {
           const all = await repository.getProducts();
           if (active) setProducts(all);
+        } catch {
+          if (active) showToast('ไม่สามารถโหลดรายการโปรดได้', 'warning');
         } finally {
           if (active) setLoading(false);
         }
@@ -34,7 +53,7 @@ export default function WishlistScreen() {
       return () => {
         active = false;
       };
-    }, [])
+    }, [showToast])
   );
 
   if (!user) {
@@ -62,14 +81,18 @@ export default function WishlistScreen() {
           </View>
         ) : (
           <FlatList
+            key={`wishlist-grid-${numColumns}`}
             data={savedProducts}
             keyExtractor={(item) => item.id}
-            numColumns={2}
+            numColumns={numColumns}
             columnWrapperStyle={styles.columnWrap}
-            contentContainerStyle={styles.content}
-            renderItem={({ item }) => (
-              <View style={styles.cell}>
-                <ProductCard product={item} />
+            contentContainerStyle={[
+              styles.content,
+              { paddingBottom: Math.max(insets.bottom + Spacing.four, Spacing.five) },
+            ]}
+            renderItem={({ item, index }) => (
+              <View style={{ width: cardWidth }}>
+                <ProductCard product={item} width={cardWidth} index={index} />
               </View>
             )}
             ListEmptyComponent={
@@ -109,9 +132,5 @@ const styles = StyleSheet.create({
   },
   columnWrap: {
     gap: Spacing.twoHalf,
-  },
-  cell: {
-    flex: 1,
-    maxWidth: '50%',
   },
 });

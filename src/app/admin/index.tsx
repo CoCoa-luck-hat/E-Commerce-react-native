@@ -11,34 +11,52 @@ import {
   Text,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Badge } from '@/components/ui/Badge';
-import { MaxContentWidth, Radius, Spacing, Typography } from '@/constants/theme';
+import { MaxContentWidth, Radius, Spacing, Typography, WebPointerStyle } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { repository } from '@/services/repositories';
+import { useToastStore } from '@/stores/toast-store';
 import type { AdminDashboardMetrics } from '@/types/commerce';
 import { formatTHB } from '@/utils/format';
 
 export default function AdminDashboardScreen() {
   const colors = useTheme();
+  const insets = useSafeAreaInsets();
+  const showToast = useToastStore((s) => s.show);
   const [metrics, setMetrics] = useState<AdminDashboardMetrics | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
-  const load = useCallback(async (isRefresh = false) => {
-    if (isRefresh) setRefreshing(true);
-    try {
-      const data = await repository.getAdminDashboardMetrics();
-      setMetrics(data);
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, []);
+  const load = useCallback(
+    async (isRefresh = false, isActive?: () => boolean) => {
+      if (isRefresh) setRefreshing(true);
+      try {
+        const data = await repository.getAdminDashboardMetrics();
+        if (isActive && !isActive()) return;
+        setMetrics(data);
+      } catch (err) {
+        if (!isActive || isActive()) {
+          showToast(err instanceof Error ? err.message : 'ไม่สามารถโหลดแดชบอร์ดได้', 'danger');
+        }
+      } finally {
+        if (!isActive || isActive()) {
+          setLoading(false);
+          setRefreshing(false);
+        }
+      }
+    },
+    [showToast]
+  );
 
   useFocusEffect(
     useCallback(() => {
-      void load();
+      let active = true;
+      void load(false, () => active);
+      return () => {
+        active = false;
+      };
     }, [load])
   );
 
@@ -53,11 +71,14 @@ export default function AdminDashboardScreen() {
   return (
     <ScrollView
       style={[styles.screen, { backgroundColor: colors.background }]}
-      contentContainerStyle={styles.scrollContent}
+      contentContainerStyle={[
+        styles.scrollContent,
+        { paddingBottom: Math.max(insets.bottom + Spacing.four, Spacing.five) },
+      ]}
       refreshControl={
         <RefreshControl
           refreshing={refreshing}
-          onRefresh={() => load(true)}
+          onRefresh={() => void load(true)}
           tintColor={colors.text}
         />
       }>
@@ -69,17 +90,17 @@ export default function AdminDashboardScreen() {
               styles.kpiHero,
               { backgroundColor: colors.accent },
             ]}>
-            <Text style={[Typography.micro, { color: colors.accentText, opacity: 0.75 }]}>
+            <Text style={[Typography.micro, { color: colors.accentText, opacity: 0.78 }]}>
               ยอดขายเดือนนี้
             </Text>
             <Text style={[Typography.display, styles.tabular, { color: colors.accentText }]}>
               {formatTHB(metrics?.monthRevenue ?? 0)}
             </Text>
             <View style={styles.kpiHeroSubRow}>
-              <Text style={[Typography.caption, { color: colors.accentText, opacity: 0.85 }]}>
+              <Text style={[Typography.caption, { color: colors.accentText, opacity: 0.88 }]}>
                 วันนี้: {formatTHB(metrics?.todayRevenue ?? 0)}
               </Text>
-              <Text style={[Typography.caption, { color: colors.accentText, opacity: 0.85 }]}>
+              <Text style={[Typography.caption, { color: colors.accentText, opacity: 0.88 }]}>
                 สะสมทั้งหมด: {formatTHB(metrics?.totalRevenue ?? 0)}
               </Text>
             </View>
@@ -87,11 +108,14 @@ export default function AdminDashboardScreen() {
 
           <View style={styles.statRow}>
             <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`ออเดอร์รอตรวจสลิป ${metrics?.verifyingSlipCount ?? 0} รายการ`}
               onPress={() =>
                 router.push({ pathname: '/admin/orders', params: { status: 'verifying_slip' } })
               }
               style={[
                 styles.statCard,
+                WebPointerStyle,
                 {
                   backgroundColor:
                     (metrics?.verifyingSlipCount ?? 0) > 0 ? colors.warningSoft : colors.surface,
@@ -107,11 +131,14 @@ export default function AdminDashboardScreen() {
               </Text>
             </Pressable>
             <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`ออเดอร์รอแพ็กและจัดส่ง ${metrics?.toFulfillCount ?? 0} รายการ`}
               onPress={() =>
                 router.push({ pathname: '/admin/orders', params: { status: 'to_fulfill' } })
               }
               style={[
                 styles.statCard,
+                WebPointerStyle,
                 { backgroundColor: colors.surface, borderColor: colors.border },
               ]}>
               <Text style={[Typography.caption, { color: colors.textSecondary }]}>
@@ -123,9 +150,12 @@ export default function AdminDashboardScreen() {
               </Text>
             </Pressable>
             <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`สินค้าเปิดขาย ${metrics?.totalProducts ?? 0} รายการ`}
               onPress={() => router.push('/admin/products')}
               style={[
                 styles.statCard,
+                WebPointerStyle,
                 { backgroundColor: colors.surface, borderColor: colors.border },
               ]}>
               <Text style={[Typography.caption, { color: colors.textSecondary }]}>
@@ -162,9 +192,12 @@ export default function AdminDashboardScreen() {
           ].map((item) => (
             <Pressable
               key={item.title}
+              accessibilityRole="button"
+              accessibilityLabel={item.title}
               onPress={item.onPress}
               style={[
                 styles.navCard,
+                WebPointerStyle,
                 { backgroundColor: colors.surface, borderColor: colors.border },
               ]}>
               <View style={[styles.navIcon, { backgroundColor: colors.surfaceSubtle }]}>
@@ -208,8 +241,10 @@ export default function AdminDashboardScreen() {
             metrics.lowStockVariants.map((item) => (
               <Pressable
                 key={item.variantId}
+                accessibilityRole="button"
+                accessibilityLabel={`แก้ไขสต็อก ${item.productName} ${item.colorName} ${item.size}`}
                 onPress={() => router.push(`/admin/products/${item.productId}`)}
-                style={[styles.lowStockRow, { borderTopColor: colors.border }]}>
+                style={[styles.lowStockRow, WebPointerStyle, { borderTopColor: colors.border }]}>
                 {item.imageUrl ? (
                   <Image
                     source={{ uri: item.imageUrl }}

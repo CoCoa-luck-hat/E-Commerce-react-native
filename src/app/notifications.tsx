@@ -2,9 +2,10 @@ import { Ionicons } from '@expo/vector-icons';
 import { router, Stack, useFocusEffect } from 'expo-router';
 import { useCallback } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { EmptyState } from '@/components/ui/EmptyState';
-import { MaxContentWidth, Radius, Spacing, Typography } from '@/constants/theme';
+import { MaxContentWidth, Radius, Spacing, Typography, WebPointerStyle } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useAuthStore } from '@/stores/auth-store';
 import { useNotificationStore } from '@/stores/notification-store';
@@ -13,6 +14,7 @@ import { formatThaiDate } from '@/utils/format';
 
 export default function NotificationsScreen() {
   const colors = useTheme();
+  const insets = useSafeAreaInsets();
   const user = useAuthStore((s) => s.user);
   const items = useNotificationStore((s) => s.items);
   const unreadCount = useNotificationStore((s) => s.unreadCount);
@@ -22,7 +24,7 @@ export default function NotificationsScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      if (user) void refresh(user.id);
+      if (user) void refresh(user.id).catch(() => {});
     }, [user, refresh])
   );
 
@@ -41,8 +43,12 @@ export default function NotificationsScreen() {
   }
 
   const handleOpen = async (item: AppNotification) => {
-    if (!item.isRead) {
-      await markRead(item.id);
+    try {
+      if (!item.isRead) {
+        await markRead(item.id);
+      }
+    } catch {
+      // Proceed with navigation even if markRead fails
     }
     if (item.orderId) {
       if (item.type === 'admin' && user.role === 'admin') {
@@ -66,7 +72,12 @@ export default function NotificationsScreen() {
         options={{
           headerRight: () =>
             unreadCount > 0 ? (
-              <Pressable onPress={() => void markAllRead(user.id)} hitSlop={8}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="ทำเครื่องหมายว่าอ่านการแจ้งเตือนทั้งหมดแล้ว"
+                onPress={() => void markAllRead(user.id).catch(() => {})}
+                hitSlop={10}
+                style={WebPointerStyle}>
                 <Text style={[Typography.captionBold, { color: colors.warmAccent }]}>
                   อ่านทั้งหมด
                 </Text>
@@ -79,12 +90,18 @@ export default function NotificationsScreen() {
         <FlatList
           data={items}
           keyExtractor={(item) => item.id}
-          contentContainerStyle={styles.listContent}
+          contentContainerStyle={[
+            styles.listContent,
+            { paddingBottom: Math.max(insets.bottom + Spacing.four, Spacing.five) },
+          ]}
           renderItem={({ item }) => (
             <Pressable
-              onPress={() => handleOpen(item)}
+              accessibilityRole="button"
+              accessibilityLabel={`${item.isRead ? '' : 'ยังไม่อ่าน '}${item.title} ${item.body}`}
+              onPress={() => void handleOpen(item)}
               style={[
                 styles.card,
+                WebPointerStyle,
                 {
                   backgroundColor: item.isRead ? colors.surface : colors.surfaceSubtle,
                   borderColor: item.isRead ? colors.border : colors.borderStrong,

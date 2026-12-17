@@ -6,7 +6,6 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Platform,
   Pressable,
   ScrollView,
@@ -14,12 +13,14 @@ import {
   Text,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { PromptPayQRCard } from '@/components/commerce/PromptPayQRCard';
 import { CelebrationBurst } from '@/components/motion/MotionPrimitives';
 import { Button } from '@/components/ui/Button';
+import { ConfirmModal } from '@/components/ui/ConfirmModal';
 import { EmptyState } from '@/components/ui/EmptyState';
-import { MaxContentWidth, Radius, Spacing, Typography } from '@/constants/theme';
+import { MaxContentWidth, Radius, Spacing, Typography, WebPointerStyle } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { type PromptPaySession, repository } from '@/services/repositories';
 import { useToastStore } from '@/stores/toast-store';
@@ -29,6 +30,7 @@ import { formatTHBExact } from '@/utils/format';
 export default function PromptPayPaymentScreen() {
   const { orderId } = useLocalSearchParams<{ orderId: string }>();
   const colors = useTheme();
+  const insets = useSafeAreaInsets();
   const showToast = useToastStore((s) => s.show);
 
   const [order, setOrder] = useState<Order | null>(null);
@@ -36,7 +38,8 @@ export default function PromptPayPaymentScreen() {
   const [slipUri, setSlipUri] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [submittingSlip, setSubmittingSlip] = useState(false);
-  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -67,11 +70,6 @@ export default function PromptPayPaymentScreen() {
   }, [orderId, showToast]);
 
   useEffect(() => {
-    const id = setInterval(() => setNowMs(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, []);
-
-  useEffect(() => {
     if (!orderId) return;
     return repository.subscribeToOrder(orderId, (updated) => {
       setOrder(updated);
@@ -82,16 +80,21 @@ export default function PromptPayPaymentScreen() {
   }, [orderId]);
 
   const handlePickSlip = async () => {
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images'],
-      allowsEditing: false,
-      quality: 0.85,
-    });
-    if (result.canceled || !result.assets[0]?.uri) return;
-    setSlipUri(result.assets[0].uri);
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: false,
+        quality: 0.85,
+      });
+      if (result.canceled || !result.assets[0]?.uri) return;
+      setSlipUri(result.assets[0].uri);
+    } catch {
+      showToast('ไม่สามารถเปิดคลังรูปภาพได้ กรุณาตรวจสอบสิทธิ์การเข้าถึงรูปภาพ', 'warning');
+    }
   };
 
   const handleSubmitSlip = async () => {
+    if (submittingSlip) return;
     if (!orderId || !slipUri) {
       showToast('กรุณาเลือกรูปสลิปโอนเงินก่อนกดส่ง', 'warning');
       return;
@@ -111,28 +114,19 @@ export default function PromptPayPaymentScreen() {
     }
   };
 
-  const handleCancelOrder = () => {
-    if (!orderId) return;
-    Alert.alert(
-      'ยกเลิกคำสั่งซื้อนี้?',
-      'ระบบจะยกเลิกคำสั่งซื้อและคืนสต็อกสินค้ากลับเข้าร้านทันที',
-      [
-        { text: 'ไม่ยกเลิก', style: 'cancel' },
-        {
-          text: 'ยืนยันยกเลิก',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              await repository.cancelOrder(orderId, 'ลูกค้ายกเลิกก่อนชำระเงิน');
-              showToast('ยกเลิกคำสั่งซื้อและคืนสต็อกแล้ว', 'default');
-              router.replace(`/orders/${orderId}`);
-            } catch (err) {
-              showToast(err instanceof Error ? err.message : 'ยกเลิกไม่สำเร็จ', 'danger');
-            }
-          },
-        },
-      ]
-    );
+  const handleConfirmCancelOrder = async () => {
+    if (!orderId || cancelling) return;
+    setCancelling(true);
+    try {
+      await repository.cancelOrder(orderId, 'ลูกค้ายกเลิกก่อนชำระเงิน');
+      setCancelConfirmOpen(false);
+      showToast('ยกเลิกคำสั่งซื้อและคืนสต็อกแล้ว', 'default');
+      router.replace(`/orders/${orderId}`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'ยกเลิกไม่สำเร็จ', 'danger');
+    } finally {
+      setCancelling(false);
+    }
   };
 
   if (loading) {
@@ -163,7 +157,10 @@ export default function PromptPayPaymentScreen() {
     return (
       <ScrollView
         style={[styles.screen, { backgroundColor: colors.background }]}
-        contentContainerStyle={styles.statusScroll}>
+        contentContainerStyle={[
+          styles.statusScroll,
+          { paddingBottom: Math.max(insets.bottom + Spacing.four, Spacing.five) },
+        ]}>
         <CelebrationBurst icon="time" tint={colors.warning} softBg={colors.warningSoft} />
         <Text style={[Typography.title, styles.centerText, { color: colors.text }]}>
           ส่งสลิปเรียบร้อยแล้ว
@@ -248,7 +245,10 @@ export default function PromptPayPaymentScreen() {
   return (
     <ScrollView
       style={[styles.screen, { backgroundColor: colors.background }]}
-      contentContainerStyle={styles.scrollContent}
+      contentContainerStyle={[
+        styles.scrollContent,
+        { paddingBottom: Math.max(insets.bottom + Spacing.four, Spacing.five) },
+      ]}
       showsVerticalScrollIndicator={false}>
       <View style={styles.innerWrap}>
         {/* Slip Rejection Notice if Admin asked for re-upload */}
@@ -281,7 +281,6 @@ export default function PromptPayPaymentScreen() {
             bankAccountNumber={session.bankAccountNumber}
             bankAccountName={session.bankAccountName}
             expiresAt={session.expiresAt}
-            nowMs={nowMs}
           />
         ) : null}
 
@@ -305,7 +304,12 @@ export default function PromptPayPaymentScreen() {
                 style={[styles.slipPreview, { borderColor: colors.border }]}
                 contentFit="contain"
               />
-              <Pressable onPress={handlePickSlip} hitSlop={8}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="เปลี่ยนรูปสลิปโอนเงิน"
+                onPress={() => void handlePickSlip()}
+                hitSlop={10}
+                style={WebPointerStyle}>
                 <Text style={[Typography.captionBold, { color: colors.warmAccent }]}>
                   เปลี่ยนรูปสลิป
                 </Text>
@@ -313,9 +317,12 @@ export default function PromptPayPaymentScreen() {
             </View>
           ) : (
             <Pressable
-              onPress={handlePickSlip}
+              accessibilityRole="button"
+              accessibilityLabel="เลือกรูปสลิปโอนเงินจากแกลเลอรี"
+              onPress={() => void handlePickSlip()}
               style={[
                 styles.uploadDropzone,
+                WebPointerStyle,
                 { borderColor: colors.borderStrong, backgroundColor: colors.background },
               ]}>
               <Ionicons name="cloud-upload-outline" size={28} color={colors.textSecondary} />
@@ -332,7 +339,7 @@ export default function PromptPayPaymentScreen() {
             label="ยืนยันส่งสลิปโอนเงิน"
             loading={submittingSlip}
             disabled={!slipUri}
-            onPress={handleSubmitSlip}
+            onPress={() => void handleSubmitSlip()}
             leftIcon={<Ionicons name="checkmark-circle-outline" size={18} color={colors.accentText} />}
             fullWidth
           />
@@ -341,10 +348,22 @@ export default function PromptPayPaymentScreen() {
         <Button
           label="ยกเลิกคำสั่งซื้อ (คืนสต็อกทันที)"
           variant="ghost"
-          onPress={handleCancelOrder}
+          onPress={() => setCancelConfirmOpen(true)}
           fullWidth
         />
       </View>
+
+      <ConfirmModal
+        visible={cancelConfirmOpen}
+        title="ยกเลิกคำสั่งซื้อนี้?"
+        message="ระบบจะยกเลิกคำสั่งซื้อและคืนสต็อกสินค้ากลับเข้าร้านทันที"
+        confirmLabel="ยืนยันยกเลิก"
+        cancelLabel="ไม่ยกเลิก"
+        destructive
+        loading={cancelling}
+        onConfirm={() => void handleConfirmCancelOrder()}
+        onCancel={() => setCancelConfirmOpen(false)}
+      />
     </ScrollView>
   );
 }
@@ -364,7 +383,6 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     padding: Spacing.three,
-    paddingBottom: Spacing.five,
     alignItems: 'center',
   },
   statusScroll: {
@@ -418,14 +436,6 @@ const styles = StyleSheet.create({
     borderRadius: Radius.md,
     borderWidth: 1,
     marginVertical: Spacing.two,
-  },
-  statusIcon: {
-    width: 104,
-    height: 104,
-    borderRadius: Radius.pill,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: Spacing.one,
   },
   centerText: {
     textAlign: 'center',

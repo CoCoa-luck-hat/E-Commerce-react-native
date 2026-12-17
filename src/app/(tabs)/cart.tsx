@@ -34,6 +34,7 @@ export default function CartScreen() {
   const updateQuantity = useCartStore((s) => s.updateQuantity);
   const removeItem = useCartStore((s) => s.removeItem);
   const setAppliedCoupon = useCartStore((s) => s.setAppliedCoupon);
+  const syncWithCatalog = useCartStore((s) => s.syncWithCatalog);
   const showToast = useToastStore((s) => s.show);
 
   const [couponInput, setCouponInput] = useState(appliedCoupon?.code ?? '');
@@ -43,6 +44,7 @@ export default function CartScreen() {
   useFocusEffect(
     useCallback(() => {
       let active = true;
+      void syncWithCatalog().catch(() => {});
       void repository
         .getCoupons()
         .then((list) => {
@@ -52,7 +54,7 @@ export default function CartScreen() {
       return () => {
         active = false;
       };
-    }, [])
+    }, [syncWithCatalog])
   );
 
   const subtotal = items.reduce((sum, i) => sum + i.unitPrice * i.quantity, 0);

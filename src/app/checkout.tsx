@@ -3,11 +3,13 @@ import { Image } from 'expo-image';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Input } from '@/components/ui/Input';
-import { MaxContentWidth, Radius, Spacing, Typography } from '@/constants/theme';
+import { KeyboardScreen } from '@/components/ui/KeyboardScreen';
+import { MaxContentWidth, Radius, Spacing, Typography, WebPointerStyle } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { repository } from '@/services/repositories';
 import { useAuthStore } from '@/stores/auth-store';
@@ -19,11 +21,13 @@ import { calculateCheckoutSummary } from '@/utils/pricing';
 
 export default function CheckoutScreen() {
   const colors = useTheme();
+  const insets = useSafeAreaInsets();
   const user = useAuthStore((s) => s.user);
   const storeSettings = useAuthStore((s) => s.storeSettings);
   const items = useCartStore((s) => s.items);
   const appliedCoupon = useCartStore((s) => s.appliedCoupon);
   const clearCart = useCartStore((s) => s.clearCart);
+  const syncWithCatalog = useCartStore((s) => s.syncWithCatalog);
   const showToast = useToastStore((s) => s.show);
 
   const [addresses, setAddresses] = useState<Address[]>([]);
@@ -35,15 +39,26 @@ export default function CheckoutScreen() {
 
   useFocusEffect(
     useCallback(() => {
+      void syncWithCatalog().catch(() => {});
       if (!user) return;
-      void repository.getAddresses(user.id).then((list) => {
-        setAddresses(list);
-        setSelectedAddressId((prev) => {
-          if (prev && list.some((a) => a.id === prev)) return prev;
-          return list.find((a) => a.isDefault)?.id ?? list[0]?.id ?? null;
+      let active = true;
+      void repository
+        .getAddresses(user.id)
+        .then((list) => {
+          if (!active) return;
+          setAddresses(list);
+          setSelectedAddressId((prev) => {
+            if (prev && list.some((a) => a.id === prev)) return prev;
+            return list.find((a) => a.isDefault)?.id ?? list[0]?.id ?? null;
+          });
+        })
+        .catch(() => {
+          if (active) showToast('ไม่สามารถโหลดที่อยู่จัดส่งได้', 'warning');
         });
-      });
-    }, [user])
+      return () => {
+        active = false;
+      };
+    }, [showToast, syncWithCatalog, user])
   );
 
   if (!user) {
@@ -83,6 +98,7 @@ export default function CheckoutScreen() {
   });
 
   const handlePlaceOrder = async () => {
+    if (submitting) return;
     if (!selectedAddress) {
       showToast('กรุณาเพิ่มหรือเลือกที่อยู่จัดส่งก่อนยืนยัน', 'warning');
       return;
@@ -128,10 +144,11 @@ export default function CheckoutScreen() {
   };
 
   return (
-    <View style={[styles.screen, { backgroundColor: colors.background }]}>
+    <KeyboardScreen style={[styles.screen, { backgroundColor: colors.background }]}>
       <ScrollView
         contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}>
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled">
         <View style={styles.innerWrap}>
           {/* 1. Shipping Address */}
           <View
@@ -141,7 +158,12 @@ export default function CheckoutScreen() {
             ]}>
             <View style={styles.cardHeader}>
               <Text style={[Typography.bodyBold, { color: colors.text }]}>ที่อยู่จัดส่ง</Text>
-              <Pressable onPress={() => router.push('/addresses/form')} hitSlop={8}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="เพิ่มที่อยู่จัดส่งใหม่"
+                onPress={() => router.push('/addresses/form')}
+                hitSlop={10}
+                style={WebPointerStyle}>
                 <Text style={[Typography.captionBold, { color: colors.warmAccent }]}>
                   + เพิ่มที่อยู่ใหม่
                 </Text>
@@ -162,9 +184,13 @@ export default function CheckoutScreen() {
                   return (
                     <Pressable
                       key={addr.id}
+                      accessibilityRole="radio"
+                      accessibilityLabel={`ที่อยู่จัดส่ง ${addr.recipientName} ${addr.addressLine}`}
+                      accessibilityState={{ checked: selected }}
                       onPress={() => setSelectedAddressId(addr.id)}
                       style={[
                         styles.selectableRow,
+                        WebPointerStyle,
                         {
                           borderColor: selected ? colors.accent : colors.border,
                           backgroundColor: selected ? colors.surfaceSubtle : colors.surface,
@@ -200,9 +226,13 @@ export default function CheckoutScreen() {
             <Text style={[Typography.bodyBold, { color: colors.text }]}>รูปแบบการจัดส่ง</Text>
             <View style={styles.optionList}>
               <Pressable
+                accessibilityRole="radio"
+                accessibilityLabel="จัดส่งมาตรฐาน Standard 2 ถึง 4 วันทำการ"
+                accessibilityState={{ checked: shippingMethod === 'standard' }}
                 onPress={() => setShippingMethod('standard')}
                 style={[
                   styles.selectableRow,
+                  WebPointerStyle,
                   {
                     borderColor: shippingMethod === 'standard' ? colors.accent : colors.border,
                     backgroundColor:
@@ -230,9 +260,13 @@ export default function CheckoutScreen() {
               </Pressable>
 
               <Pressable
+                accessibilityRole="radio"
+                accessibilityLabel="จัดส่งด่วน Express 1 ถึง 2 วันทำการ"
+                accessibilityState={{ checked: shippingMethod === 'express' }}
                 onPress={() => setShippingMethod('express')}
                 style={[
                   styles.selectableRow,
+                  WebPointerStyle,
                   {
                     borderColor: shippingMethod === 'express' ? colors.accent : colors.border,
                     backgroundColor:
@@ -268,9 +302,13 @@ export default function CheckoutScreen() {
             <Text style={[Typography.bodyBold, { color: colors.text }]}>วิธีการชำระเงิน</Text>
             <View style={styles.optionList}>
               <Pressable
+                accessibilityRole="radio"
+                accessibilityLabel="พร้อมเพย์ QR หรือโอนเงินแนบสลิป"
+                accessibilityState={{ checked: paymentMethod === 'promptpay' }}
                 onPress={() => setPaymentMethod('promptpay')}
                 style={[
                   styles.selectableRow,
+                  WebPointerStyle,
                   {
                     borderColor: paymentMethod === 'promptpay' ? colors.accent : colors.border,
                     backgroundColor:
@@ -294,9 +332,13 @@ export default function CheckoutScreen() {
               </Pressable>
 
               <Pressable
+                accessibilityRole="radio"
+                accessibilityLabel="เก็บเงินปลายทาง COD"
+                accessibilityState={{ checked: paymentMethod === 'cod' }}
                 onPress={() => setPaymentMethod('cod')}
                 style={[
                   styles.selectableRow,
+                  WebPointerStyle,
                   {
                     borderColor: paymentMethod === 'cod' ? colors.accent : colors.border,
                     backgroundColor:
@@ -407,25 +449,31 @@ export default function CheckoutScreen() {
       <View
         style={[
           styles.footer,
-          { backgroundColor: colors.surface, borderTopColor: colors.border },
+          {
+            backgroundColor: colors.surface,
+            borderTopColor: colors.border,
+            paddingBottom: Math.max(insets.bottom + Spacing.two, Spacing.four),
+          },
         ]}>
-        <View>
-          <Text style={[Typography.caption, { color: colors.textSecondary }]}>ยอดชำระทั้งหมด</Text>
-          <Text style={[Typography.subtitle, styles.tabular, { color: colors.text }]}>
-            {formatTHB(summary.totalAmount)}
-          </Text>
+        <View style={styles.footerInner}>
+          <View>
+            <Text style={[Typography.caption, { color: colors.textSecondary }]}>ยอดชำระทั้งหมด</Text>
+            <Text style={[Typography.subtitle, styles.tabular, { color: colors.text }]}>
+              {formatTHB(summary.totalAmount)}
+            </Text>
+          </View>
+          <Button
+            label={
+              paymentMethod === 'promptpay' ? 'สร้าง PromptPay QR' : 'ยืนยันคำสั่งซื้อ (COD)'
+            }
+            loading={submitting}
+            disabled={!selectedAddress}
+            onPress={() => void handlePlaceOrder()}
+            style={styles.submitBtn}
+          />
         </View>
-        <Button
-          label={
-            paymentMethod === 'promptpay' ? 'สร้าง PromptPay QR' : 'ยืนยันคำสั่งซื้อ (COD)'
-          }
-          loading={submitting}
-          disabled={!selectedAddress}
-          onPress={handlePlaceOrder}
-          style={styles.submitBtn}
-        />
       </View>
-    </View>
+    </KeyboardScreen>
   );
 }
 
@@ -488,18 +536,22 @@ const styles = StyleSheet.create({
     height: 1,
   },
   footer: {
+    alignItems: 'center',
+    paddingHorizontal: Spacing.three,
+    paddingTop: Spacing.twoHalf,
+    borderTopWidth: 1,
+  },
+  footerInner: {
+    width: '100%',
+    maxWidth: MaxContentWidth,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: Spacing.three,
-    paddingHorizontal: Spacing.three,
-    paddingTop: Spacing.twoHalf,
-    paddingBottom: Spacing.four,
-    borderTopWidth: 1,
   },
   submitBtn: {
     flex: 1,
-    maxWidth: 240,
+    maxWidth: 260,
   },
   flex: {
     flex: 1,

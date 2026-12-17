@@ -5,22 +5,25 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ContactStoreSheet } from '@/components/commerce/ContactStoreSheet';
 import { OrderTimeline } from '@/components/commerce/OrderTimeline';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
+import { ConfirmModal } from '@/components/ui/ConfirmModal';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Input } from '@/components/ui/Input';
-import { MaxContentWidth, Radius, Spacing, Typography } from '@/constants/theme';
+import { MaxContentWidth, Radius, Spacing, Typography, WebPointerStyle } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { repository } from '@/services/repositories';
 import { useAuthStore } from '@/stores/auth-store';
@@ -38,12 +41,15 @@ import {
 export default function OrderDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const colors = useTheme();
+  const insets = useSafeAreaInsets();
   const user = useAuthStore((s) => s.user);
   const showToast = useToastStore((s) => s.show);
 
   const [order, setOrder] = useState<Order | null>(null);
   const [loading, setLoading] = useState(true);
   const [contactOpen, setContactOpen] = useState(false);
+  const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
 
   // Verified Review Modal state
   const [reviewTarget, setReviewTarget] = useState<OrderItem | null>(null);
@@ -52,14 +58,19 @@ export default function OrderDetailScreen() {
   const [submittingReview, setSubmittingReview] = useState(false);
 
   const loadOrder = useCallback(async () => {
-    if (!id) return;
+    if (!id) {
+      setLoading(false);
+      return;
+    }
     try {
       const data = await repository.getOrderById(id);
       setOrder(data);
+    } catch {
+      showToast('ไม่สามารถโหลดข้อมูลคำสั่งซื้อได้', 'danger');
     } finally {
       setLoading(false);
     }
-  }, [id]);
+  }, [id, showToast]);
 
   useEffect(() => {
     void loadOrder();
@@ -73,36 +84,31 @@ export default function OrderDetailScreen() {
   }, [id]);
 
   const handleCopy = async (text: string, label: string) => {
-    await Clipboard.setStringAsync(text);
-    showToast(`คัดลอก${label}แล้ว`, 'success');
+    try {
+      await Clipboard.setStringAsync(text);
+      showToast(`คัดลอก${label}แล้ว`, 'success');
+    } catch {
+      showToast(`ไม่สามารถคัดลอก${label}ได้`, 'warning');
+    }
   };
 
-  const handleCancel = () => {
-    if (!order) return;
-    Alert.alert(
-      'ยกเลิกคำสั่งซื้อ?',
-      'สต็อกสินค้าในคำสั่งซื้อนี้จะถูกคืนกลับเข้าระบบทันที',
-      [
-        { text: 'ไม่ยกเลิก', style: 'cancel' },
-        {
-          text: 'ยืนยันยกเลิก',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              const updated = await repository.cancelOrder(order.id);
-              setOrder(updated);
-              showToast('ยกเลิกคำสั่งซื้อและคืนสต็อกแล้ว', 'default');
-            } catch (err) {
-              showToast(err instanceof Error ? err.message : 'ยกเลิกไม่สำเร็จ', 'danger');
-            }
-          },
-        },
-      ]
-    );
+  const handleConfirmCancel = async () => {
+    if (!order || cancelling) return;
+    setCancelling(true);
+    try {
+      const updated = await repository.cancelOrder(order.id);
+      setOrder(updated);
+      setCancelConfirmOpen(false);
+      showToast('ยกเลิกคำสั่งซื้อและคืนสต็อกแล้ว', 'default');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'ยกเลิกไม่สำเร็จ', 'danger');
+    } finally {
+      setCancelling(false);
+    }
   };
 
   const handleSubmitReview = async () => {
-    if (!order || !reviewTarget || !user) return;
+    if (submittingReview || !order || !reviewTarget || !user) return;
     setSubmittingReview(true);
     try {
       await repository.submitReview({
@@ -148,10 +154,80 @@ export default function OrderDetailScreen() {
   const meta = getOrderStatusMeta(order.status);
   const canCancel = canCustomerCancelOrder(order.status, order.paymentMethod);
 
+  const reviewCard = (
+    <View
+      accessibilityViewIsModal
+      style={[
+        styles.modalCard,
+        { backgroundColor: colors.surface, borderColor: colors.border },
+      ]}>
+      <View style={styles.rowBetween}>
+        <Text style={[Typography.subtitle, { color: colors.text }]}>รีวิวและให้คะแนนสินค้า</Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="ปิดหน้าต่างรีวิว"
+          onPress={() => setReviewTarget(null)}
+          hitSlop={10}
+          style={[styles.closeBtn, WebPointerStyle]}>
+          <Ionicons name="close" size={20} color={colors.textSecondary} />
+        </Pressable>
+      </View>
+      <Text style={[Typography.caption, { color: colors.textSecondary }]} numberOfLines={2}>
+        {reviewTarget?.productName}
+      </Text>
+
+      <View style={styles.starPicker}>
+        {[1, 2, 3, 4, 5].map((star) => (
+          <Pressable
+            key={star}
+            accessibilityRole="button"
+            accessibilityLabel={`ให้คะแนน ${star} ดาว`}
+            accessibilityState={{ selected: star <= rating }}
+            onPress={() => setRating(star)}
+            hitSlop={8}
+            style={[styles.starBtn, WebPointerStyle]}>
+            <Ionicons
+              name={star <= rating ? 'star' : 'star-outline'}
+              size={32}
+              color="#D99B26"
+            />
+          </Pressable>
+        ))}
+      </View>
+
+      <Input
+        label="ความคิดเห็นของคุณ"
+        placeholder="แชร์ความประทับใจ เนื้อผ้า ทรง หรือขนาดไซส์..."
+        multiline
+        value={comment}
+        onChangeText={setComment}
+      />
+
+      <View style={styles.modalBtns}>
+        <Button
+          label="ยกเลิก"
+          variant="outline"
+          disabled={submittingReview}
+          onPress={() => setReviewTarget(null)}
+          style={styles.flex}
+        />
+        <Button
+          label="ส่งรีวิว"
+          loading={submittingReview}
+          onPress={() => void handleSubmitReview()}
+          style={styles.flex}
+        />
+      </View>
+    </View>
+  );
+
   return (
     <View style={[styles.screen, { backgroundColor: colors.background }]}>
       <ScrollView
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingBottom: Math.max(insets.bottom + Spacing.four, Spacing.five) },
+        ]}
         showsVerticalScrollIndicator={false}>
         <View style={styles.innerWrap}>
           {/* Order Header & Status */}
@@ -163,8 +239,11 @@ export default function OrderDetailScreen() {
             <View style={styles.rowBetween}>
               <View>
                 <Pressable
-                  onPress={() => handleCopy(order.orderNumber, 'เลขคำสั่งซื้อ')}
-                  style={styles.copyRow}>
+                  accessibilityRole="button"
+                  accessibilityLabel={`คัดลอกเลขคำสั่งซื้อ ${order.orderNumber}`}
+                  onPress={() => void handleCopy(order.orderNumber, 'เลขคำสั่งซื้อ')}
+                  hitSlop={8}
+                  style={[styles.copyRow, WebPointerStyle]}>
                   <Text style={[Typography.subtitle, { color: colors.text }]}>
                     {order.orderNumber}
                   </Text>
@@ -210,7 +289,7 @@ export default function OrderDetailScreen() {
                 { backgroundColor: colors.infoSoft, borderColor: colors.info },
               ]}>
               <View style={styles.rowBetween}>
-                <View>
+                <View style={styles.flex}>
                   <Text style={[Typography.captionBold, { color: colors.info }]}>
                     เลขพัสดุ • {order.trackingCarrier || 'ขนส่งมาตรฐาน'}
                   </Text>
@@ -222,7 +301,7 @@ export default function OrderDetailScreen() {
                   label="คัดลอก"
                   size="sm"
                   variant="outline"
-                  onPress={() => handleCopy(order.trackingNumber!, 'เลขพัสดุ')}
+                  onPress={() => void handleCopy(order.trackingNumber!, 'เลขพัสดุ')}
                 />
               </View>
             </View>
@@ -250,8 +329,10 @@ export default function OrderDetailScreen() {
             {order.items.map((item) => (
               <View key={item.id} style={styles.itemBlock}>
                 <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`ดูรายละเอียดสินค้า ${item.productName}`}
                   onPress={() => router.push(`/product/${item.productId}`)}
-                  style={styles.itemRow}>
+                  style={[styles.itemRow, WebPointerStyle]}>
                   <Image
                     source={{ uri: item.imageUrl }}
                     style={[styles.thumb, { backgroundColor: colors.imageCanvas }]}
@@ -363,7 +444,7 @@ export default function OrderDetailScreen() {
               <Button
                 label="ยกเลิกคำสั่งซื้อ (คืนสต็อก)"
                 variant="outline"
-                onPress={handleCancel}
+                onPress={() => setCancelConfirmOpen(true)}
                 fullWidth
               />
             ) : order.status !== 'cancelled' ? (
@@ -398,54 +479,40 @@ export default function OrderDetailScreen() {
         contextOrderNumber={order.orderNumber}
       />
 
+      <ConfirmModal
+        visible={cancelConfirmOpen}
+        title="ยกเลิกคำสั่งซื้อ?"
+        message="สต็อกสินค้าในคำสั่งซื้อนี้จะถูกคืนกลับเข้าระบบทันที"
+        confirmLabel="ยืนยันยกเลิก"
+        cancelLabel="ไม่ยกเลิก"
+        destructive
+        loading={cancelling}
+        onConfirm={() => void handleConfirmCancel()}
+        onCancel={() => setCancelConfirmOpen(false)}
+      />
+
       {/* Verified Review Modal */}
       <Modal
         visible={Boolean(reviewTarget)}
         transparent
         animationType="fade"
         onRequestClose={() => setReviewTarget(null)}>
-        <View style={[styles.modalBackdrop, { backgroundColor: colors.overlay }]}>
-          <View style={[styles.modalCard, { backgroundColor: colors.surface }]}>
-            <Text style={[Typography.subtitle, { color: colors.text }]}>รีวิวและให้คะแนนสินค้า</Text>
-            <Text style={[Typography.caption, { color: colors.textSecondary }]} numberOfLines={2}>
-              {reviewTarget?.productName}
-            </Text>
-
-            <View style={styles.starPicker}>
-              {[1, 2, 3, 4, 5].map((star) => (
-                <Pressable key={star} onPress={() => setRating(star)} hitSlop={8}>
-                  <Ionicons
-                    name={star <= rating ? 'star' : 'star-outline'}
-                    size={32}
-                    color="#D99B26"
-                  />
-                </Pressable>
-              ))}
-            </View>
-
-            <Input
-              label="ความคิดเห็นของคุณ"
-              placeholder="แชร์ความประทับใจ เนื้อผ้า ทรง หรือขนาดไซส์..."
-              multiline
-              value={comment}
-              onChangeText={setComment}
-            />
-
-            <View style={styles.modalBtns}>
-              <Button
-                label="ยกเลิก"
-                variant="outline"
-                onPress={() => setReviewTarget(null)}
-                style={styles.flex}
-              />
-              <Button
-                label="ส่งรีวิว"
-                loading={submittingReview}
-                onPress={handleSubmitReview}
-                style={styles.flex}
-              />
-            </View>
-          </View>
+        <View style={styles.modalBackdrop}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="ปิดหน้าต่างรีวิว"
+            onPress={() => setReviewTarget(null)}
+            style={[StyleSheet.absoluteFill, { backgroundColor: colors.overlay }]}
+          />
+          {Platform.OS === 'web' ? (
+            reviewCard
+          ) : (
+            <KeyboardAvoidingView
+              behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+              style={styles.modalKeyboard}>
+              {reviewCard}
+            </KeyboardAvoidingView>
+          )}
         </View>
       </Modal>
     </View>
@@ -463,7 +530,6 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     padding: Spacing.three,
-    paddingBottom: Spacing.five,
     alignItems: 'center',
   },
   innerWrap: {
@@ -526,17 +592,38 @@ const styles = StyleSheet.create({
   modalBackdrop: {
     flex: 1,
     justifyContent: 'center',
+    alignItems: 'center',
     padding: Spacing.three,
   },
+  modalKeyboard: {
+    width: '100%',
+    alignItems: 'center',
+  },
   modalCard: {
+    width: '100%',
+    maxWidth: 480,
     borderRadius: Radius.lg,
+    borderWidth: 1,
     padding: Spacing.four,
     gap: Spacing.three,
+  },
+  closeBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: Radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   starPicker: {
     flexDirection: 'row',
     justifyContent: 'center',
     gap: Spacing.two,
+  },
+  starBtn: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   modalBtns: {
     flexDirection: 'row',
